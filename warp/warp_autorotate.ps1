@@ -25,17 +25,23 @@ if ([string]::IsNullOrWhiteSpace($LogFile)) {
 $ErrorActionPreference = "Continue"
 
 function Get-WarpCli {
-    $cmd = Get-Command warp-cli -ErrorAction SilentlyContinue
+    if ($env:WARP_CLI_PATH -and (Test-Path -LiteralPath $env:WARP_CLI_PATH -PathType Leaf)) { return $env:WARP_CLI_PATH }
+    $cmd = Get-Command warp-cli.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    $defaultPath = "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe"
-    if (Test-Path -LiteralPath $defaultPath) { return $defaultPath }
-    throw "warp-cli.exe not found. Run install_and_setup_warp.ps1 first."
+    $candidates = @(
+        "C:\Program Files\Cloudflare\Cloudflare WARP\warp-cli.exe",
+        "E:\03_Devops\CloudflareWARP\warp-cli.exe"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c -PathType Leaf) { return $c }
+    }
+    throw "warp-cli.exe not found. Run install.ps1 or warp\install_and_setup_warp.ps1 first."
 }
 
 function Write-Log([string]$Msg, [string]$Color = "Gray") {
     $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Msg"
     Write-Host $line -ForegroundColor $Color
-    Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8
+    try { Add-Content -LiteralPath $LogFile -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
 }
 
 function Get-WarpTrace {

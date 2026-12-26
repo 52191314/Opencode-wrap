@@ -8,7 +8,8 @@
       3) Installs & configures Cloudflare WARP in LOCAL PROXY MODE (127.0.0.1:40000)
          so it does NOT conflict with ProtonVPN or Tailscale system routes
       4) Registers background Scheduled Task 'CloudflareWARP_AutoRotate'
-      5) Installs 'opencode-warp' command so ONLY OpenCode routes through WARP
+      5) Prints the 'opencode-warp' launch command (run repo-root install.ps1 to
+         add <repo>\bin to PATH and install the OpenCode plugin)
 .PARAMETER WarpMode
     Defaults to "proxy" (127.0.0.1:40000) so ProtonVPN stays active system-wide.
 .PARAMETER ProxyPort
@@ -43,24 +44,21 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 )
 
 if (-not $isAdmin) {
-    $argList = @(
-        "--headless",
-        "powershell.exe",
-        "-NoProfile",
-        "-ExecutionPolicy", "Bypass",
-        "-File", "`"$($MyInvocation.MyCommand.Path)`"",
-        "-WarpMode", $WarpMode,
-        "-ProxyPort", $ProxyPort,
-        "-RotateIntervalSeconds", $RotateIntervalSeconds
-    )
-    if ($ReRegisterOnRotate) { $argList += "-ReRegisterOnRotate" }
-    if ($SkipBackup) { $argList += "-SkipBackup" }
-    if ($SkipSpoofer) { $argList += "-SkipSpoofer" }
-    if ($RestoreSpoof) { $argList += "-RestoreSpoof" }
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -File " + '"' + $MyInvocation.MyCommand.Path + '"' +
+               " -WarpMode $WarpMode -ProxyPort $ProxyPort -RotateIntervalSeconds $RotateIntervalSeconds"
+    if ($ReRegisterOnRotate) { $argLine += " -ReRegisterOnRotate" }
+    if ($SkipBackup) { $argLine += " -SkipBackup" }
+    if ($SkipSpoofer) { $argLine += " -SkipSpoofer" }
+    if ($RestoreSpoof) { $argLine += " -RestoreSpoof" }
 
-    Write-Host "Requesting Administrator privileges (headless elevated run)..." -ForegroundColor Yellow
-    Start-Process -FilePath "$env:SystemRoot\System32\conhost.exe" -Verb RunAs -ArgumentList $argList
-    exit 0
+    Write-Host "Requesting Administrator privileges (elevated run)..." -ForegroundColor Yellow
+    try {
+        $elevated = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Verb RunAs -ArgumentList $argLine -Wait -PassThru
+        exit $elevated.ExitCode
+    } catch {
+        Write-Host "[opencode-wrap] Elevation was cancelled or failed: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
 }
 
 $baseDir = if ($PSScriptRoot) { $PSScriptRoot } else { "E:\03_Devops\CloudflareWARP" }
@@ -104,7 +102,12 @@ if ($SkipSpoofer) {
 
 # --- STEP 3: CLOUDFLARE WARP IN LOCAL PROXY MODE (PROTONVPN-SAFE) ---
 Write-Host "`n=== [3/4] Installing & Connecting Cloudflare WARP in '$WarpMode' mode (127.0.0.1:$ProxyPort) ===" -ForegroundColor Cyan
-& $warpInstall -Mode $WarpMode -ProxyPort $ProxyPort
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $warpInstall -Mode $WarpMode -ProxyPort $ProxyPort -SkipElevation
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "[opencode-wrap] WARP installation/connection failed (exit $LASTEXITCODE). Aborting." -ForegroundColor Red
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 1
+}
 
 # --- STEP 4: BACKGROUND AUTO-ROTATE SCHEDULED TASK ---
 Write-Host "`n=== [4/4] Registering Background WARP Auto-Rotate Task ===" -ForegroundColor Cyan
@@ -127,8 +130,14 @@ try {
 } catch { }
 Start-Sleep -Milliseconds 700
 
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-Start-ScheduledTask -TaskName $taskName
+try {
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force -ErrorAction Stop | Out-Null
+    Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+} catch {
+    Write-Host "[opencode-wrap] Failed to register/start scheduled task '$taskName': $($_.Exception.Message)" -ForegroundColor Red
+    try { Stop-Transcript | Out-Null } catch { }
+    exit 1
+}
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green

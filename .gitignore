@@ -1,4 +1,4 @@
-# Local runtime state, logs, and secrets
+# Setup/integration logs
 *.log
 *.pid
 *.tmp

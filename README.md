@@ -8,6 +8,57 @@ Unified OpenCode launcher repository combining:
 
 All components live in one tree and resolve their dependencies relative to the repository root, with legacy absolute paths kept only as fallbacks for existing installations.
 
+## One-command install (Windows)
+
+From the repo root (or double-click `install.cmd`):
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+The script requests UAC elevation automatically when WARP/OVPN setup is included. Run it from an elevated PowerShell prompt to avoid the second window.
+
+What it configures for the current user:
+
+- Prepends `<repo>\bin` to the User `PATH` (`opencode`, `opencode-ovpn`, `opencode-warp`, `opencode-wrap`).
+- Copies `ovpn\ovpn-autorotate.ts` to `%USERPROFILE%\.config\opencode\plugins\ovpn-autorotate.ts` (or `DEMON_OPENCODE_CONFIG_DIR\plugins` when set) and sets User `OPENCODE_OVPN_DIR` to `<repo>\ovpn`.
+- Installs Cloudflare WARP via `winget` when `warp-cli.exe` is missing, enables proxy mode on `127.0.0.1:40000`, connects, and registers/starts the `CloudflareWARP_AutoRotate` scheduled task pointing at this repo's `warp\warp_autorotate.ps1`. If WARP is already connected in the requested proxy mode and the task already points at this repo, the installer reuses them without elevation.
+- When OVPN prerequisites are available, writes `ovpn\config.local.json` for the machine, persists `OPENCODE_OVPN_POOL_EXE` if the pool binary lives outside the repo, and registers/starts the `OpenCodeOVPN_Daemon` scheduled task.
+- Writes an installation transcript to `install.log` (gitignored).
+
+For OpenVPN routing, provide the external inputs explicitly:
+
+```powershell
+.\install.ps1 `
+  -OvpnPoolExe "D:\vpn\ovpn_pool.exe" `
+  -OvpnServersFile "D:\vpn\servers.json" `
+  -OvpnEnvFile "D:\vpn\proton_openvpn.env"
+```
+
+Or place them at repo-local defaults: `ovpn\bin\ovpn_pool.exe`, `ovpn\servers.json`, and (for account `wg13`) `ovpn\wg13.env`. Without them the installer still configures the shim, plugin, PATH, and WARP, and reports that OVPN was skipped.
+
+Options:
+
+| Switch | Effect |
+| --- | --- |
+| `-SkipWarp` | Do not install/configure WARP or its scheduled task |
+| `-SkipOvpn` | Do not configure OVPN or its scheduled task |
+| `-SkipPath` | Do not modify User `PATH` |
+| `-SkipOpenCodePlugin` | Do not copy `ovpn-autorotate.ts` |
+| `-RestartOvpn` | Replace and restart a running `OpenCodeOVPN_Daemon` task that uses a different config (default leaves a running daemon untouched) |
+| `-DryRun` | Print resolved paths and planned actions without changing anything |
+| `-WarpProxyPort <n>` | WARP proxy port (default `40000`) |
+| `-RotateIntervalSeconds <n>` | WARP rotation interval (default `300`) |
+| `-OvpnAccount <name>` | Account key written into `ovpn\config.local.json` (default `wg13`) |
+
+Verify after installation:
+
+```powershell
+opencode -demon-help
+opencode-ovpn -status
+opencode-warp -status
+```
+
 ## Repository layout
 
 ```
@@ -16,6 +67,8 @@ bin/
   opencode-ovpn.cmd     # OpenVPN-only entrypoint
   opencode-warp.cmd     # Cloudflare WARP wrapper entrypoint
   opencode-wrap.cmd     # alias for opencode-warp
+install.ps1             # one-command installer for PATH, plugin, OVPN, and WARP
+install.cmd             # cmd.exe wrapper for install.ps1
 shim/
   opencode_gateway.ps1  # OpenCode GUI/CLI + DEMON launcher
   opencode_demon_plugin.ts  # DEMON v4.2 per-turn OpenCode plugin
@@ -86,9 +139,11 @@ Inside an OpenCode session, the installed `ovpn-autorotate.ts` plugin adds `/rot
 
 ## Configuration
 
-### `ovpn/config.json`
+### `ovpn/config.json` and `ovpn/config.local.json`
 
-Edit the machine-specific paths before first use:
+`ovpn\config.json` is the tracked template/default. `.\install.ps1` writes `ovpn\config.local.json` (gitignored) when machine-specific paths differ; `ovpn\opencode_ovpn.ps1` prefers `OPENCODE_OVPN_CONFIG`, then `config.local.json`, then `config.json`.
+
+Edit the machine-specific paths before first use (or pass them to `install.ps1`):
 
 - `servers_file`: path to the gluetun-format `servers.json`.
 - `state_dir`: relative path (`state`) resolved against the `ovpn/` directory when the daemon starts. Runtime state (`ovpn_pool_state.json`, `manual_epoch.json`) is written here and is gitignored.
@@ -125,7 +180,9 @@ Edit the machine-specific paths before first use:
 
 ## WARP setup
 
-Run once from an elevated PowerShell prompt:
+The recommended path is the repo-root one-command installer (`.\install.ps1`).
+
+To run only the legacy WARP backup/spoofer/setup flow, run once from an elevated PowerShell prompt:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\warp\setup_all_in_one.ps1 -SkipBackup -SkipSpoofer
@@ -137,7 +194,7 @@ Or install/configure WARP only:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\warp\install_and_setup_warp.ps1 -Mode proxy -ProxyPort 40000
 ```
 
-`setup_all_in_one.ps1` registers the `CloudflareWARP_AutoRotate` scheduled task. The wrapper updates that task to include `-ProxyPort` when run as Administrator.
+`setup_all_in_one.ps1` registers the `CloudflareWARP_AutoRotate` scheduled task. `install.ps1` registers the same task pointing at this repo and checks exit codes so a failed WARP install fails the command instead of printing success.
 
 ## State and secrets
 

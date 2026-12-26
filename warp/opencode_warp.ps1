@@ -68,6 +68,8 @@ function Resolve-OpenCodeCli {
             Select-Object -First 1
         if ($latest) { return $latest }
     }
+    $bundled = Join-Path $env:LOCALAPPDATA "Programs\ai.opencode.desktop\opencode-cli.exe"
+    if (Test-Path -LiteralPath $bundled) { return $bundled }
     return $null
 }
 
@@ -244,32 +246,37 @@ if (-not $isMeta) {
             }
         } elseif ($task.Actions) {
             $curArgs = [string](($task.Actions | Select-Object -First 1).Arguments)
-            if (($curArgs -match 'warp_autorotate\.ps1') -and ($curArgs -notmatch '-ProxyPort\s+\d+')) {
+            $taskUsesRepoSchema = ($curArgs -match [regex]::Escape($rotateScript)) -and ($curArgs -match "-ProxyPort\s+\d+")
+            if (($curArgs -match 'warp_autorotate\.ps1') -and (-not $taskUsesRepoSchema)) {
                 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
                 if ($isAdmin) {
                     try {
                         $updatedAction = New-ScheduledTaskAction -Execute "C:\Windows\System32\conhost.exe" -Argument $rotArgs
                         Set-ScheduledTask -TaskName $rotateTaskName -Action $updatedAction -ErrorAction Stop | Out-Null
                         $task = Get-ScheduledTask -TaskName $rotateTaskName -ErrorAction SilentlyContinue
-                        Write-Host "[opencode-warp] Updated '$rotateTaskName' action with -ProxyPort $proxyPort" -ForegroundColor Cyan
+                        Write-Host "[opencode-warp] Updated '$rotateTaskName' action to this repo with -ProxyPort $proxyPort" -ForegroundColor Cyan
                     } catch {
-                        Write-Warning "Failed to update '$rotateTaskName' with -ProxyPort: $($_.Exception.Message)"
+                        Write-Warning "Failed to update '$rotateTaskName' action: $($_.Exception.Message)"
                     }
                 } else {
-                    Write-Host "[opencode-warp] Note: '$rotateTaskName' lacks -ProxyPort $proxyPort (run opencode-warp once as Admin to update the task ACL/action)." -ForegroundColor DarkGray
+                    Write-Host "[opencode-warp] Note: '$rotateTaskName' uses a different script/args (run opencode-warp once as Admin or run install.ps1 to update)." -ForegroundColor DarkGray
                 }
             }
         }
         if ($task) {
             $taskArgsNow = [string](($task.Actions | Select-Object -First 1).Arguments)
             $taskHasProxy = $taskArgsNow -match "-ProxyPort\s+$proxyPort\b"
-            $needsTaskRestart = ($task.State -ne 'Running')
-            if ((-not $needsTaskRestart) -and $taskHasProxy) {
+            $taskUsesRepo = $taskArgsNow -match [regex]::Escape($rotateScript)
+            $needsTaskRestart = ($task.State -ne 'Running') -or (-not $taskUsesRepo) -or (-not $taskHasProxy)
+            if ((-not $needsTaskRestart) -and $taskUsesRepo) {
                 $staleRot = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-                    ($_.CommandLine -match 'warp_autorotate\.ps1') -and ($_.CommandLine -notmatch "-ProxyPort\s+$proxyPort\b")
+                    ($_.CommandLine -match 'warp_autorotate\.ps1') -and (
+                        ($_.CommandLine -notmatch [regex]::Escape($rotateScript)) -or
+                        ($_.CommandLine -notmatch "-ProxyPort\s+$proxyPort\b")
+                    )
                 })
                 if ($staleRot.Count -gt 0) {
-                    Write-Host "[opencode-warp] Restarting '$rotateTaskName' so running process picks up -ProxyPort $proxyPort..." -ForegroundColor Cyan
+                    Write-Host "[opencode-warp] Restarting '$rotateTaskName' so running process picks up repo script/args..." -ForegroundColor Cyan
                     try {
                         Stop-ScheduledTask -TaskName $rotateTaskName -ErrorAction Stop
                         Start-Sleep -Milliseconds 700
@@ -284,6 +291,8 @@ if (-not $isMeta) {
             }
             if ($needsTaskRestart) {
                 try {
+                    Stop-ScheduledTask -TaskName $rotateTaskName -ErrorAction SilentlyContinue
+                    Start-Sleep -Milliseconds 500
                     Start-ScheduledTask -TaskName $rotateTaskName -ErrorAction Stop
                     Write-Host "[opencode-warp] Started scheduled task '$rotateTaskName'" -ForegroundColor Green
                 } catch {
@@ -300,9 +309,11 @@ $ovpnScript = Join-Path $ovpnDir "opencode_ovpn.ps1"
 if (-not (Test-Path -LiteralPath $ovpnScript)) { $ovpnScript = "E:\03_Devops\OpenCodeOVPN\opencode_ovpn.ps1" }
 $quotaChecker = Join-Path $warpDir "check_warp_quota.py"
 if (-not (Test-Path -LiteralPath $quotaChecker)) { $quotaChecker = "E:\03_Devops\CloudflareWARP\check_warp_quota.py" }
-if ((-not $isMeta) -and (-not $isForceWarp) -and $proxyListening -and (Test-Path -LiteralPath $ovpnScript) -and (Test-Path -LiteralPath $quotaChecker)) {
-    & python $quotaChecker $proxyHttp 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 42) {
+$pythonCmd = Get-Command python.exe -ErrorAction SilentlyContinue
+if ((-not $isMeta) -and (-not $isForceWarp) -and $proxyListening -and $pythonCmd -and (Test-Path -LiteralPath $ovpnScript) -and (Test-Path -LiteralPath $quotaChecker)) {
+    $qOut = & $pythonCmd.Source $quotaChecker $proxyHttp 2>&1
+    $qCode = $LASTEXITCODE
+    if ($qCode -eq 42) {
         Write-Host "[opencode-warp] WARP PoP ($proxyHttp) is 429-limited on opencode.ai -> auto-failing over to OpenVPN (127.0.0.1:18981)..." -ForegroundColor Yellow
         $cleanArgs = @($args | Where-Object { $_ -notin @('-force-warp', '--force-warp') })
         & $ovpnScript @cleanArgs
@@ -332,7 +343,7 @@ if ($proxyListening) {
     Remove-Item Env:https_proxy -ErrorAction SilentlyContinue
     Remove-Item Env:ALL_PROXY -ErrorAction SilentlyContinue
     Remove-Item Env:all_proxy -ErrorAction SilentlyContinue
-    Write-Host "[opencode-warp] WARP proxy port $proxyPort not listening; routing via system WARP tunnel (warp mode) instead of local proxy." -ForegroundColor Yellow
+    Write-Host "[opencode-warp] WARNING: WARP proxy port $proxyPort is not listening; OpenCode will use the system network path without WARP. Run install.ps1 as Administrator or fix WARP to restore proxy routing." -ForegroundColor Yellow
 }
 $env:NO_PROXY    = "localhost,127.0.0.1,::1,100.64.0.0/10,100.103.67.68,100.73.48.99"
 $env:no_proxy    = $env:NO_PROXY

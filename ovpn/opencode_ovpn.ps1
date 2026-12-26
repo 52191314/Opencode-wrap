@@ -17,11 +17,38 @@
 
 $ovpnDir       = if ($env:OPENCODE_OVPN_DIR) { $env:OPENCODE_OVPN_DIR } else { $PSScriptRoot }
 if (-not $ovpnDir) { $ovpnDir = "E:\03_Devops\OpenCodeOVPN" }
-$ovpnExe       = if ($env:OPENCODE_OVPN_POOL_EXE) { $env:OPENCODE_OVPN_POOL_EXE } else { "E:\02_Projects\Intra-farm\native_rust\ovpn_pool\target\release\ovpn_pool.exe" }
-$ovpnConfig    = if ($env:OPENCODE_OVPN_CONFIG) { $env:OPENCODE_OVPN_CONFIG } else { Join-Path $ovpnDir "config.json" }
+$repoRoot      = Split-Path -Parent $ovpnDir
+
+function Resolve-OvpnPoolExe {
+    if ($env:OPENCODE_OVPN_POOL_EXE -and (Test-Path -LiteralPath $env:OPENCODE_OVPN_POOL_EXE)) { return $env:OPENCODE_OVPN_POOL_EXE }
+    $candidates = @(
+        (Join-Path $ovpnDir "bin\ovpn_pool.exe"),
+        (Join-Path $ovpnDir "ovpn_pool.exe"),
+        (Join-Path $repoRoot "bin\ovpn_pool.exe"),
+        "E:\02_Projects\Intra-farm\native_rust\ovpn_pool\target\release\ovpn_pool.exe"
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c -PathType Leaf) { return $c }
+    }
+    $cmd = Get-Command ovpn_pool.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    if ($env:OPENCODE_OVPN_POOL_EXE) { return $env:OPENCODE_OVPN_POOL_EXE }
+    return $candidates[0]
+}
+
+function Resolve-OvpnConfigPath {
+    if ($env:OPENCODE_OVPN_CONFIG) { return $env:OPENCODE_OVPN_CONFIG }
+    $localCfg = Join-Path $ovpnDir "config.local.json"
+    if (Test-Path -LiteralPath $localCfg -PathType Leaf) { return $localCfg }
+    return (Join-Path $ovpnDir "config.json")
+}
+
+$ovpnExe       = Resolve-OvpnPoolExe
+$ovpnConfig    = Resolve-OvpnConfigPath
 $epochFile     = Join-Path $ovpnDir "state\manual_epoch.json"
 $pluginSrc     = Join-Path $ovpnDir "ovpn-autorotate.ts"
-$pluginDst     = Join-Path ([Environment]::GetFolderPath("UserProfile")) ".config\opencode\plugins\ovpn-autorotate.ts"
+$openCodeConfigDir = if ($env:DEMON_OPENCODE_CONFIG_DIR) { $env:DEMON_OPENCODE_CONFIG_DIR } else { Join-Path ([Environment]::GetFolderPath("UserProfile")) ".config\opencode" }
+$pluginDst     = Join-Path $openCodeConfigDir "plugins\ovpn-autorotate.ts"
 $env:OPENCODE_OVPN_DIR = $ovpnDir
 $controlPort   = if ($env:OPENCODE_OVPN_CONTROL_PORT) { [int]$env:OPENCODE_OVPN_CONTROL_PORT } else { 18980 }
 $proxyPort     = if ($env:OPENCODE_OVPN_PROXY_PORT) { [int]$env:OPENCODE_OVPN_PROXY_PORT } else { 18981 }
