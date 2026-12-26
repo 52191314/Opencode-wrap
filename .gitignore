@@ -1,0 +1,25 @@
+# Local runtime state, logs, and secrets
+*.log
+*.pid
+*.tmp
+state/
+**/state/
+spoof_state.json
+spoof.log
+setup.log
+plugin_rotate.log
+opencode_active_proxy.json
+opencode_warp_daemon.pid
+
+# Machine-specific override for the OVPN pool config (optional)
+ovpn/config.local.json
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
