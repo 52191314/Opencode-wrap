@@ -8,6 +8,25 @@ Unified OpenCode launcher repository combining:
 
 All components live in one tree and resolve their dependencies relative to the repository root, with legacy absolute paths kept only as fallbacks for existing installations.
 
+## Download / public repo
+
+- Repository: https://github.com/52191314/Opencode-wrap
+- Release zip: https://github.com/52191314/Opencode-wrap/releases/download/v1.0.0/Opencode-wrap-v1.0.0.zip
+
+Download and run the installer in one PowerShell command:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& { $z = Join-Path $env:TEMP 'Opencode-wrap-v1.0.0.zip'; $d = Join-Path $env:TEMP 'Opencode-wrap-install'; Invoke-WebRequest 'https://github.com/52191314/Opencode-wrap/releases/download/v1.0.0/Opencode-wrap-v1.0.0.zip' -OutFile $z -UseBasicParsing; if (Test-Path $d) { Remove-Item $d -Recurse -Force }; Expand-Archive $z $d -Force; & (Join-Path $d 'install.ps1') }"
+```
+
+Or clone and run:
+
+```powershell
+git clone https://github.com/52191314/Opencode-wrap.git
+cd Opencode-wrap
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 ## One-command install (Windows)
 
 From the repo root (or double-click `install.cmd`):
